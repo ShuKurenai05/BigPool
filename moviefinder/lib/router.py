@@ -16,7 +16,7 @@ def interpret(q):
         plan["model"] = model
         return plan
 
-    return tmdb.cached("llm:" + digest, TTL_LLM, load)
+    return tmdb.cached("llm:v2:" + digest, TTL_LLM, load)
 
 
 def _has_filters(f):
