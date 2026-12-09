@@ -68,7 +68,10 @@ def cached(key, ttl, loader):
     hit = _mem.get(key)
     if hit and now - hit[0] < ttl:
         return hit[1]
-    ok, val = db.cache_get(key, ttl)
+    try:
+        ok, val = db.cache_get(key, ttl)
+    except Exception:
+        ok, val = False, None
     if not ok:
         val = loader()
         db.cache_set(key, val)
