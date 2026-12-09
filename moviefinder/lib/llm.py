@@ -1,6 +1,6 @@
 import json
 import os
-
+import datetime
 import httpx
 
 URL = "https://api.groq.com/openai/v1/chat/completions"
@@ -15,7 +15,7 @@ class LLMError(Exception):
     pass
 
 
-def build_system(genres):
+def _base_system(genres):
     return (
         "You convert a search request about movies or TV shows into ONE JSON object "
         "for a TMDB-backed search tool. Output JSON only, no prose.\n\n"
@@ -51,6 +51,18 @@ def build_system(genres):
         '"filters":{"keywords":["reality show","surveillance","fake world","hidden cameras"]}}'
     )
 
+def build_system(genres):
+    today = datetime.date.today()
+    extra = (
+        "\n\nToday's date is %s. Interpret time words relative to it:\n"
+        '- "new", "latest", "recent": set year_from to %d and sort to "date.desc".\n'
+        '- "old", "classic": set year_to to 1995.\n'
+        '- "best", "top", "highest rated": set sort to "vote_average.desc".\n'
+        '- "popular", "famous": set sort to "popularity.desc".\n'
+        "- A person named with no other attribute is a cast filter (intent filters). "
+        "Expand initials and nicknames of people to their full names.\n"
+    ) % (today.isoformat(), today.year - 2)
+    return _base_system(genres) + extra
 
 def _models():
     m = os.environ.get("GROQ_MODEL", "").strip()
