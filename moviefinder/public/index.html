@@ -5,10 +5,14 @@
   <h1>Movie Finder: setup check</h1>
   <pre id="out">checking...</pre>
   <script>
-    fetch("/api/health?deep=true")
-      .then(r => r.json())
-      .then(d => document.getElementById("out").textContent = JSON.stringify(d, null, 2))
-      .catch(e => document.getElementById("out").textContent = "failed: " + e);
-  </script>
+  fetch("/api/health?deep=true")
+    .then(r => r.text().then(t => ({ status: r.status, text: t })))
+    .then(({ status, text }) => {
+      let shown = text;
+      try { shown = JSON.stringify(JSON.parse(text), null, 2); } catch (e) {}
+      document.getElementById("out").textContent = "HTTP " + status + "\n" + shown;
+    })
+    .catch(e => document.getElementById("out").textContent = "failed: " + e);
+</script>
 </body>
 </html>
