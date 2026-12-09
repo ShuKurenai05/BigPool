@@ -1,0 +1,234 @@
+import os
+import time
+
+import httpx
+
+BASE = "https://api.themoviedb.org/3"
+IMG = "https://image.tmdb.org/t/p/w342"
+
+
+class TMDBError(Exception):
+    pass
+
+
+_client = None
+
+
+def _get_client():
+    global _client
+    if _client is None:
+        _client = httpx.Client(timeout=10)
+    return _client
+
+
+def _reset_client():
+    global _client
+    try:
+        if _client is not None:
+            _client.close()
+    except Exception:
+        pass
+    _client = None
+
+
+def tmdb_get(path, params=None, retries=3):
+    p = dict(params or {})
+    p["api_key"] = os.environ.get("TMDB_API_KEY", "")
+    last = "unknown"
+    for attempt in range(retries):
+        try:
+            r = _get_client().get(BASE + path, params=p)
+        except httpx.TransportError as e:
+            last = type(e).__name__
+            _reset_client()  # a dead connection must not be reused
+            time.sleep(0.4 * (attempt + 1))
+            continue
+        if r.status_code == 429 or r.status_code >= 500:
+            last = "HTTP %d" % r.status_code
+            time.sleep(0.5 * (attempt + 1))
+            continue
+        if r.status_code != 200:
+            raise TMDBError("TMDB returned %d for %s" % (r.status_code, path))
+        return r.json()
+    raise TMDBError("TMDB unreachable after %d tries (%s)" % (retries, last))
+
+
+# Temporary in-memory cache. Step 3 replaces this with Neon.
+_cache = {}
+
+
+def _cached(key, loader):
+    if key not in _cache:
+        _cache[key] = loader()
+    return _cache[key]
+
+
+def genre_map(kind):
+    def load():
+        data = tmdb_get("/genre/%s/list" % kind)
+        return {g["name"].lower(): g["id"] for g in data["genres"]}
+    return _cached(("genres", kind), load)
+
+
+def country_map():
+    def load():
+        m = {}
+        for c in tmdb_get("/configuration/countries"):
+            code = c["iso_3166_1"]
+            m[code.lower()] = code
+            m[c["english_name"].lower()] = code
+        return m
+    return _cached("countries", load)
+
+
+def language_map():
+    def load():
+        m = {}
+        for l in tmdb_get("/configuration/languages"):
+            code = l["iso_639_1"]
+            m[code.lower()] = code
+            m[l["english_name"].lower()] = code
+            if l.get("name"):
+                m[l["name"].lower()] = code
+        return m
+    return _cached("languages", load)
+
+
+def find_person(name):
+    data = tmdb_get("/search/person", {"query": name})
+    res = data.get("results") or []
+    return res[0]["id"] if res else None
+
+
+def find_keyword(text):
+    data = tmdb_get("/search/keyword", {"query": text})
+    res = data.get("results") or []
+    return res[0]["id"] if res else None
+
+
+SORTS = {
+    "popularity.desc", "popularity.asc",
+    "vote_average.desc", "vote_average.asc",
+    "vote_count.desc", "date.desc", "date.asc", "revenue.desc",
+}
+
+
+def build_discover(f):
+    """Turn our internal filter dict into TMDB params.
+    Returns (params, notes). Notes list anything we could not apply."""
+    notes = []
+    kind = f.get("kind") if f.get("kind") in ("movie", "tv") else "movie"
+    date_field = "primary_release_date" if kind == "movie" else "first_air_date"
+
+    try:
+        page = int(f.get("page", 1))
+    except (TypeError, ValueError):
+        page = 1
+    p = {"page": max(1, min(page, 500)), "include_adult": "false"}
+
+    # sort
+    sort = f.get("sort") or "popularity.desc"
+    if sort not in SORTS:
+        notes.append("unknown sort '%s', using popularity" % sort)
+        sort = "popularity.desc"
+    if sort.startswith("revenue") and kind == "tv":
+        notes.append("revenue sort is movies only, using popularity")
+        sort = "popularity.desc"
+    if sort.startswith("date."):
+        sort = date_field + sort[4:]
+    p["sort_by"] = sort
+
+    # genres: AND (every genre must match)
+    ids = []
+    gm = genre_map(kind)
+    for g in f.get("genres") or []:
+        gid = gm.get(g.strip().lower())
+        if gid:
+            ids.append(str(gid))
+        else:
+            notes.append("genre not found: %s" % g)
+    if ids:
+        p["with_genres"] = ",".join(ids)
+
+    # years
+    if f.get("year_from"):
+        p[date_field + ".gte"] = "%d-01-01" % int(f["year_from"])
+    if f.get("year_to"):
+        p[date_field + ".lte"] = "%d-12-31" % int(f["year_to"])
+
+    # rating always paired with a minimum vote count
+    if f.get("min_rating") is not None:
+        p["vote_average.gte"] = f["min_rating"]
+        p["vote_count.gte"] = f.get("min_votes") or 100
+    elif f.get("min_votes"):
+        p["vote_count.gte"] = f["min_votes"]
+
+    # language / country: TMDB takes a single value for each
+    for key, mapper, param in (
+        ("languages", language_map, "with_original_language"),
+        ("countries", country_map, "with_origin_country"),
+    ):
+        vals = f.get(key) or []
+        if vals:
+            code = mapper().get(vals[0].strip().lower())
+            if code:
+                p[param] = code
+            else:
+                notes.append("%s not found: %s" % (key[:-1], vals[0]))
+            if len(vals) > 1:
+                notes.append("only the first %s was used" % key[:-1])
+
+    # cast: AND (all people must appear). Movies only for now.
+    cast = f.get("cast") or []
+    if cast and kind == "tv":
+        notes.append("cast filter for TV is not supported yet")
+    elif cast:
+        pids = []
+        for name in cast:
+            pid = find_person(name)
+            if pid:
+                pids.append(str(pid))
+            else:
+                notes.append("person not found: %s" % name)
+        if pids:
+            p["with_cast"] = ",".join(pids)
+
+    # keywords: OR, because the LLM will later send synonyms
+    kids = []
+    for k in f.get("keywords") or []:
+        kid = find_keyword(k)
+        if kid:
+            kids.append(str(kid))
+        else:
+            notes.append("keyword not found: %s" % k)
+    if kids:
+        p["with_keywords"] = "|".join(kids)
+
+    return kind, p, notes
+
+
+def _slim(item):
+    date = item.get("release_date") or item.get("first_air_date") or ""
+    poster = item.get("poster_path")
+    return {
+        "id": item.get("id"),
+        "title": item.get("title") or item.get("name"),
+        "year": date[:4] or None,
+        "rating": item.get("vote_average"),
+        "votes": item.get("vote_count"),
+        "overview": item.get("overview"),
+        "poster": (IMG + poster) if poster else None,
+    }
+
+
+def discover(f):
+    kind, params, notes = build_discover(f)
+    data = tmdb_get("/discover/" + kind, params)
+    return {
+        "kind": kind,
+        "page": data.get("page"),
+        "total_pages": min(data.get("total_pages") or 0, 500),
+        "total_results": data.get("total_results"),
+        "notes": notes,
+        "results": [_slim(x) for x in data.get("results") or []],
+    }
