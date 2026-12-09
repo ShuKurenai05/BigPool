@@ -2,10 +2,9 @@ import hashlib
 import json
 import os
 import time
-
+from lib import db
 import httpx
 
-from lib import db
 
 BASE = "https://api.themoviedb.org/3"
 IMG = "https://image.tmdb.org/t/p/w342"
