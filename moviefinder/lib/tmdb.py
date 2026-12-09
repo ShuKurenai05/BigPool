@@ -258,3 +258,32 @@ def discover(f):
         "results": [_slim(x) for x in data.get("results") or []],
         "cache_error": db.last_error,
     }
+
+def meta(kind):
+    kind = kind if kind in ("movie", "tv") else "movie"
+
+    def load_genres():
+        data = tmdb_get("/genre/%s/list" % kind)
+        return sorted(g["name"] for g in data["genres"])
+
+    def load_countries():
+        items = tmdb_get("/configuration/countries")
+        return sorted(
+            [{"code": c["iso_3166_1"], "name": c["english_name"]} for c in items],
+            key=lambda x: x["name"],
+        )
+
+    def load_languages():
+        items = tmdb_get("/configuration/languages")
+        return sorted(
+            [{"code": l["iso_639_1"], "name": l["english_name"]}
+             for l in items if l.get("english_name") and l["english_name"] != "No Language"],
+            key=lambda x: x["name"],
+        )
+
+    return {
+        "genres": cached("genrelist:" + kind, TTL_REF, load_genres),
+        "countries": cached("countrylist", TTL_REF, load_countries),
+        "languages": cached("languagelist", TTL_REF, load_languages),
+        "sorts": sorted(SORTS),
+    }
