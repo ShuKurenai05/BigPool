@@ -85,6 +85,7 @@ def ask(q):
         "interpretation": {
             "intent": intent, "kind": kind, "title": plan["title"],
             "filters": plan["filters"], "model": plan.get("model"),
+            "candidates": plan["candidates"],
         },
         "notes": notes,
         "results": results,
