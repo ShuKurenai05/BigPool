@@ -1,5 +1,5 @@
 import traceback
-from lib.router import ask as ask_router
+from lib.router import ask as ask_router, find as find_router
 from fastapi.responses import JSONResponse, PlainTextResponse
 import time
 import os
@@ -23,7 +23,7 @@ try:  # local dev only; on Vercel the env vars come from project settings
 except ImportError:
     pass
 
-BUILD = "step5"
+BUILD = "step7"
 
 app = FastAPI()
 
@@ -154,6 +154,34 @@ def api_meta(kind: str = "movie"):
 
 
 @app.get("/api/search")
+@app.get("/api/find")
+def api_find(
+    kind: str = Query("movie", pattern="^(movie|tv)$"),
+    genres: str = "",
+    year_from: Optional[int] = Query(None, ge=1870, le=2100),
+    year_to: Optional[int] = Query(None, ge=1870, le=2100),
+    languages: str = "",
+    countries: str = "",
+    min_rating: Optional[float] = Query(None, ge=0, le=10),
+    min_votes: Optional[int] = Query(None, ge=0),
+    cast: str = "",
+    themes: str = Query("", max_length=300),
+):
+    th = _split(themes)[:10]
+    if not th:
+        raise HTTPException(status_code=400, detail="themes is required (use /api/search for filter-only searches)")
+    f = {
+        "kind": kind, "genres": _split(genres), "year_from": year_from, "year_to": year_to,
+        "languages": _split(languages), "countries": _split(countries),
+        "min_rating": min_rating, "min_votes": min_votes, "cast": _split(cast),
+        "keywords": [], "sort": None,
+    }
+    try:
+        return find_router(f, th)
+    except TMDBError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    except Exception as e:
+        return JSONResponse(status_code=500, content={"error": type(e).__name__, "detail": str(e)[:200]})
 def api_search(
     kind: str = Query("movie", pattern="^(movie|tv)$"),
     genres: str = "",
