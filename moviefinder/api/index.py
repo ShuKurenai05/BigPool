@@ -1,3 +1,4 @@
+import time
 import os
 import sys
 from urllib.parse import parse_qs, urlencode
@@ -17,7 +18,7 @@ try:  # local dev only; on Vercel the env vars come from project settings
 except ImportError:
     pass
 
-BUILD = "step2"
+BUILD = "step3"
 
 app = FastAPI()
 
@@ -130,10 +131,13 @@ def api_discover(
         "page": page,
     }
     try:
-        return discover(f)
+        t0 = time.time()
+        out = discover(f)
+        out["ms"] = int((time.time() - t0) * 1000)
+        return out
     except TMDBError as e:
         raise HTTPException(status_code=502, detail=str(e))
-
+        
 from fastapi import Request
 
 
