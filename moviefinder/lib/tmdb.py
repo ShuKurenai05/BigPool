@@ -177,10 +177,17 @@ def build_discover(f):
     if f.get("year_to"):
         p[date_field + ".lte"] = "%d-12-31" % int(f["year_to"])
 
-    # rating always paired with a minimum vote count
+    # rating is always paired with a minimum vote count
     if f.get("min_rating") is not None:
         p["vote_average.gte"] = f["min_rating"]
-        p["vote_count.gte"] = f.get("min_votes") or 100
+        if f.get("min_votes"):
+            floor = int(f["min_votes"])
+        else:
+            floor = 100 if sort.startswith("vote_average") else 25
+            notes.append(
+                "Counting only titles with at least %d votes (set Min votes to change)" % floor
+            )
+        p["vote_count.gte"] = floor
     elif f.get("min_votes"):
         p["vote_count.gte"] = f["min_votes"]
 
