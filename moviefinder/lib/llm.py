@@ -28,14 +28,15 @@ def build_system(genres):
         '- "title": for title and franchise, only the title or franchise name. Otherwise "".\n'
         '- "candidates": only for describe. Up to 5 objects '
         '{"title": official English title, "year": release year as integer, "confidence": 0 to 1}, '
-        "most likely first. Include ONLY real titles you are sure exist. If unsure, return []. "
-        "Never invent titles.\n"
+        "best match first. If the description fits a well-known film or show you recognise, put it first. "
+        "Include ONLY real titles you are sure exist; never invent. If you do not recognise it, return [].\n"
         '- "filters": object with optional keys genres, languages, countries, cast (arrays of strings), '
         "year_from, year_to (integers), min_rating (number 0-10), sort, keywords. "
         "Fill only what the user stated or clearly implies. Use English names for languages and countries. "
         "For genres use ONLY these names: " + ", ".join(genres) + ". "
         "sort is one of: " + ", ".join(SORTS) + ". "
-        "keywords: 3 to 6 short English theme words or synonyms (for describe and theme requests).\n\n"
+        "keywords: REQUIRED for describe. 4 to 6 short English theme words or synonyms "
+        '(for example "time loop", "reincarnation").\n\n'
         "Examples:\n"
         'Q: Inception\n'
         'A: {"intent":"title","kind":"movie","title":"Inception","candidates":[],"filters":{}}\n'
