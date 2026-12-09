@@ -1,0 +1,14 @@
+<!doctype html>
+<html>
+<head><meta charset="utf-8"><title>Movie Finder</title></head>
+<body>
+  <h1>Movie Finder: setup check</h1>
+  <pre id="out">checking...</pre>
+  <script>
+    fetch("/api/health?deep=true")
+      .then(r => r.json())
+      .then(d => document.getElementById("out").textContent = JSON.stringify(d, null, 2))
+      .catch(e => document.getElementById("out").textContent = "failed: " + e);
+  </script>
+</body>
+</html>
