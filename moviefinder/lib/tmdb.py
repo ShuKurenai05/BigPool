@@ -4,6 +4,7 @@ import os
 import time
 from lib import db
 import httpx
+import unicodedata
 
 
 BASE = "https://api.themoviedb.org/3"
@@ -287,3 +288,65 @@ def meta(kind):
         "languages": cached("languagelist", TTL_REF, load_languages),
         "sorts": sorted(SORTS),
     }
+
+def norm(s):
+    s = unicodedata.normalize("NFKD", s or "")
+    return "".join(c for c in s if not unicodedata.combining(c)).lower().strip()
+
+
+def _with_kind(item, kind=None):
+    d = _slim(item)
+    d["kind"] = kind or item.get("media_type")
+    return d
+
+
+def search_titles(query):
+    def load():
+        data = tmdb_get("/search/multi", {"query": query, "include_adult": "false"})
+        return [
+            _with_kind(x) for x in data.get("results") or []
+            if x.get("media_type") in ("movie", "tv")
+        ]
+    return cached("title:" + norm(query), TTL_DISCOVER, load)
+
+
+def verify_candidate(title, year, kind):
+    """Return the TMDB entry only if title and year really match. Else None."""
+    def load():
+        path = "/search/movie" if kind == "movie" else "/search/tv"
+        data = tmdb_get(path, {"query": title, "include_adult": "false"})
+        want = norm(title)
+        for x in (data.get("results") or [])[:5]:
+            names = (x.get("title"), x.get("name"), x.get("original_title"), x.get("original_name"))
+            if want not in [norm(n) for n in names if n]:
+                continue
+            d = (x.get("release_date") or x.get("first_air_date") or "")[:4]
+            if year and d.isdigit() and abs(int(d) - int(year)) > 1:
+                continue
+            return _with_kind(x, kind)
+        return None
+    return cached("verify:%s:%s:%s" % (kind, norm(title), year), TTL_NAME, load)
+
+
+def franchise(name):
+    key = norm(name)
+
+    def load():
+        found = {}
+        cols = tmdb_get("/search/collection", {"query": name}).get("results") or []
+        for c in cols[:3]:
+            if key and key.split()[0] not in norm(c.get("name")):
+                continue
+            det = tmdb_get("/collection/%d" % c["id"])
+            for p in det.get("parts") or []:
+                found[p["id"]] = _with_kind(p, "movie")
+        for page in (1, 2):
+            data = tmdb_get("/search/movie", {"query": name, "page": page, "include_adult": "false"})
+            for x in data.get("results") or []:
+                if key and (key in norm(x.get("title")) or key in norm(x.get("original_title"))):
+                    found.setdefault(x["id"], _with_kind(x, "movie"))
+        items = list(found.values())
+        items.sort(key=lambda r: r["year"] or "9999")
+        return items
+
+    return cached("franchise:" + key, TTL_NAME, load)
