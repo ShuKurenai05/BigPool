@@ -54,8 +54,9 @@ def _with_cursor(fn):
 
 
 def cache_get(key, max_age_seconds):
-    """Returns (hit, value). Any DB problem counts as a miss."""
+    """Always returns a (hit, value) pair. Any DB problem counts as a miss."""
     global last_error
+
     def q(cur):
         cur.execute(
             "SELECT value FROM cache WHERE key = %s "
@@ -70,10 +71,15 @@ def cache_get(key, max_age_seconds):
         last_error = type(e).__name__ + ": " + str(e)[:150]
         return False, None
 
+    if row is None:
+        return False, None
+    return True, row[0]["v"]
+
 
 def cache_set(key, value):
     """Best effort. Never raises."""
     global last_error
+
     def q(cur):
         cur.execute(
             "INSERT INTO cache (key, value, fetched_at) VALUES (%s, %s::jsonb, now()) "
