@@ -1,3 +1,6 @@
+import traceback
+
+from fastapi.responses import PlainTextResponse
 import time
 import os
 import sys
@@ -137,6 +140,8 @@ def api_discover(
         return out
     except TMDBError as e:
         raise HTTPException(status_code=502, detail=str(e))
+    except Exception:
+        return PlainTextResponse(traceback.format_exc(), status_code=500)
         
 from fastapi import Request
 
