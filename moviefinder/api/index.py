@@ -137,7 +137,6 @@ def api_discover(
 from fastapi import Request
 
 
-@app.get("/{full_path:path}")
 def debug_catch(full_path: str, request: Request):
     return {"saw_path": request.url.path, "full_path": full_path, "build": BUILD}
 
