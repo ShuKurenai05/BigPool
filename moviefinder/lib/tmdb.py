@@ -119,12 +119,11 @@ def find_person(name):
     return cached("person:" + name.strip().lower(), TTL_NAME, load)
 
 
-def find_keyword(text):
+def find_keywords(text, limit=3):
     def load():
         data = tmdb_get("/search/keyword", {"query": text})
-        res = data.get("results") or []
-        return res[0]["id"] if res else None
-    return cached("keyword:" + text.strip().lower(), TTL_NAME, load)
+        return [{"id": k["id"], "name": k["name"]} for k in (data.get("results") or [])[:limit]]
+    return cached("keywords:" + text.strip().lower(), TTL_NAME, load)
 
 
 SORTS = {
@@ -221,18 +220,17 @@ def build_discover(f):
         if pids:
             p["with_cast"] = ",".join(pids)
 
-    # keywords: OR, because the LLM will later send synonyms
+    # keywords: OR across the top few TMDB matches per term
     kids = []
     for k in f.get("keywords") or []:
-        kid = find_keyword(k)
-        if kid:
-            kids.append(str(kid))
+        found = find_keywords(k)
+        if found:
+            kids.extend(str(x["id"]) for x in found)
+            notes.append("'%s' matched TMDB keywords: %s" % (k, ", ".join(x["name"] for x in found)))
         else:
             notes.append("keyword not found: %s" % k)
     if kids:
-        p["with_keywords"] = "|".join(kids)
-
-    return kind, p, notes
+        p["with_keywords"] = "|".join(dict.fromkeys(kids))
 
 
 def _slim(item):
