@@ -48,6 +48,7 @@ label{display:flex;flex-direction:column;gap:4px;font-size:12px;color:var(--mute
 .card.open .o{display:block;-webkit-line-clamp:unset}
 #pager{display:flex;justify-content:center;align-items:center;gap:14px;margin-top:20px}
 .empty{color:var(--muted);padding:30px 0;text-align:center;grid-column:1/-1}
+.why{margin-top:5px;font-size:11px;color:var(--accent)}
 footer{margin-top:36px;color:var(--muted);font-size:12px;text-align:center}
 </style>
 </head>
@@ -76,7 +77,7 @@ footer{margin-top:36px;color:var(--muted);font-size:12px;text-align:center}
       <label>Min rating (0-10)<input id="minr" type="number" min="0" max="10" step="0.1"></label>
       <label>Min votes<input id="minv" type="number" min="0" step="10" placeholder="25 when rating is set"></label>
       <label>Actors (comma separated)<input id="cast" type="text" placeholder="Song Kang-ho, Lee Jung-jae"></label>
-      <label>Themes / keywords (any of)<input id="kw" type="text" placeholder="heist, time loop"></label>
+      <label>Themes (ranked, not required)<input id="kw" type="text" placeholder="alzheimer's, heist, time loop"></label>
       <div class="full actions">
         <button id="goBtn" class="primary" type="submit">Apply filters</button>
         <button id="reset" type="button">Reset</button>
@@ -88,7 +89,8 @@ footer{margin-top:36px;color:var(--muted);font-size:12px;text-align:center}
     <div id="meta"></div>
     <label class="sortl">Sort
       <select id="sort">
-        <option value="popularity.desc">Most popular / best match</option>
+        <option value="relevance">Best match (ranked searches)</option>
+        <option value="popularity.desc">Most popular</option>
         <option value="vote_average.desc">Highest rated</option>
         <option value="vote_count.desc">Most votes</option>
         <option value="date.desc">Newest</option>
@@ -123,8 +125,7 @@ footer{margin-top:36px;color:var(--muted);font-size:12px;text-align:center}
     kind: "movie", genres: new Set(), mode: null, page: 1, totalPages: 1,
     results: [], sort: "popularity.desc", interp: null, busy: false, refsLoaded: false
   };
-  var INTENT_LABEL = { title: "title search", franchise: "franchise", filters: "filters", describe: "description match" };
-
+  var INTENT_LABEL = { title: "title search", franchise: "franchise", filters: "filters", search: "ranked search" };
   function errText(res, data) {
     var d = data && data.detail;
     if (Array.isArray(d)) {
@@ -236,6 +237,7 @@ footer{margin-top:36px;color:var(--muted);font-size:12px;text-align:center}
   function clientSorted(list, sort) {
     var a = list.slice();
     var n = function (v) { return v == null ? 0 : Number(v); };
+    if (sort === "relevance") { a.sort(function (x, y) { return n(y.score) - n(x.score); }); return a; }
     if (sort === "vote_average.desc") a.sort(function (x, y) { return n(y.rating) - n(x.rating); });
     else if (sort === "vote_count.desc") a.sort(function (x, y) { return n(y.votes) - n(x.votes); });
     else if (sort === "date.desc") a.sort(function (x, y) { return n(y.year) - n(x.year); });
@@ -243,19 +245,20 @@ footer{margin-top:36px;color:var(--muted);font-size:12px;text-align:center}
     return a;
   }
 
-  function card(r) {
+    function card(r) {
     var kind = r.kind || (state.interp && state.interp.kind) || (state.mode === "search" ? state.kind : "");
     var poster = r.poster
       ? '<img src="' + esc(r.poster) + '" alt="" loading="lazy">'
       : esc((r.title || "?").slice(0, 1));
     var bits = [];
-    if (r.rating) bits.push("<b>★ " + Number(r.rating).toFixed(1) + "</b> (" + Number(r.votes || 0).toLocaleString() + ")");
+    if (r.score != null) bits.push("<b>" + Number(r.score) + "% relevance</b>");
+    if (r.rating) bits.push("★ " + Number(r.rating).toFixed(1) + " (" + Number(r.votes || 0).toLocaleString() + ")");
     if (kind) bits.push(esc(kind));
-    if (r.confidence != null) bits.push("match " + Math.round(r.confidence * 100) + "%");
+    var why = r.why && r.why.length ? '<div class="why">' + esc(r.why.join(" · ")) + "</div>" : "";
     return '<article class="card"><div class="poster">' + poster + '</div><div class="info">' +
       '<div class="t">' + esc(r.title) + (r.year ? ' <span class="y">' + esc(r.year) + "</span>" : "") + "</div>" +
       '<div class="m">' + bits.join(" · ") + "</div>" +
-      '<p class="o">' + esc(r.overview || "No description available.") + "</p></div></article>";
+      '<p class="o">' + esc(r.overview || "No description available.") + "</p>" + why + "</div></article>";
   }
 
   function updatePager() {
@@ -284,7 +287,7 @@ footer{margin-top:36px;color:var(--muted);font-size:12px;text-align:center}
   async function runSearch(page, extraNotes) {
     state.mode = "search";
     state.page = page || 1;
-    var params = Object.assign(formParams(), { sort: state.sort, page: state.page });
+    var params = Object.assign(formParams(), { sort: state.sort === "relevance" ? "popularity.desc" : state.sort, page: state.page });
     setBusy(true);
     try {
       var d = await api("/api/search", params);
@@ -314,12 +317,16 @@ footer{margin-top:36px;color:var(--muted);font-size:12px;text-align:center}
         await runSearch(1, d.notes);
         return;
       }
+      if (it.intent === "search") {
+        await setKind(it.kind);
+        fillForm(Object.assign({}, it.filters, { keywords: it.themes || [] }));
+      }
       state.interp = it;
       state.mode = "ask";
       state.results = d.results;
       state.totalPages = 1;
       state.page = 1;
-      state.sort = "popularity.desc";
+      state.sort = it.intent === "search" ? "relevance" : "popularity.desc";
       $("sort").value = state.sort;
       showMeta(d.results.length + " results · " + d.meta.ms + " ms");
       showNotes(d.notes);
@@ -331,10 +338,36 @@ footer{margin-top:36px;color:var(--muted);font-size:12px;text-align:center}
     }
   }
 
+  async function runFind() {
+    state.mode = "ask";
+    state.interp = null;
+    var p = formParams();
+    p.themes = p.keywords;
+    delete p.keywords;
+    setBusy(true);
+    try {
+      var d = await api("/api/find", p);
+      state.results = d.results;
+      state.totalPages = 1;
+      state.page = 1;
+      state.sort = "relevance";
+      $("sort").value = "relevance";
+      showMeta(d.results.length + " results · " + d.meta.ms + " ms");
+      showNotes(d.notes);
+      render();
+    } catch (e) {
+      showError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
   /* ---------- wiring ---------- */
   $("askBtn").addEventListener("click", runAsk);
   $("q").addEventListener("keydown", function (e) { if (e.key === "Enter") runAsk(); });
-  $("f").addEventListener("submit", function (e) { e.preventDefault(); state.interp = null; runSearch(1); });
+  $("f").addEventListener("submit", function (e) {
+    e.preventDefault();
+    if ($("kw").value.trim()) { runFind(); } else { state.interp = null; runSearch(1); }
+  });
   $("reset").addEventListener("click", resetForm);
   $("kindSeg").addEventListener("click", function (e) {
     var k = e.target.dataset && e.target.dataset.kind;
