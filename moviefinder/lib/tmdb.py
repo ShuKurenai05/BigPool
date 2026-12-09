@@ -1,3 +1,5 @@
+import re
+from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import json
 import os
@@ -246,6 +248,8 @@ def _slim(item):
         "votes": item.get("vote_count"),
         "overview": item.get("overview"),
         "poster": (IMG + poster) if poster else None,
+        "lang": item.get("original_language"),
+        "genre_ids": item.get("genre_ids"),
     }
 
 
@@ -357,3 +361,56 @@ def franchise(name):
         return items
 
     return cached("franchise:" + key, TTL_NAME, load)
+
+def discover_pool(f, pages=5):
+    """Fetch several discover pages in parallel and cache the combined list."""
+    kind, params, notes = build_discover(f)
+    base = {k: v for k, v in params.items() if k != "page"}
+    digest = hashlib.sha1(json.dumps(base, sort_keys=True).encode()).hexdigest()
+    _get_client()   # create the shared client before threads start
+
+    def load():
+        def one(pg):
+            p = dict(base)
+            p["page"] = pg
+            try:
+                return tmdb_get("/discover/" + kind, p).get("results") or []
+            except TMDBError:
+                return None
+
+        with ThreadPoolExecutor(max_workers=5) as ex:
+            lists = list(ex.map(one, range(1, pages + 1)))
+        if all(x is None for x in lists):
+            raise TMDBError("TMDB discover failed")   # raising means: do not cache
+        return [_slim(x) for lst in lists if lst for x in lst]
+
+    items = cached("pool:%s:%d:%s" % (kind, pages, digest), TTL_DISCOVER, load)
+    return kind, [dict(x, kind=kind) for x in items], notes
+
+
+_WORD = re.compile(r"[a-z0-9]+")
+_STOP = {"the", "and", "for", "with", "that", "who", "his", "her", "into", "from", "are",
+         "was", "has", "have", "this", "their", "them", "when", "but", "not", "all", "one"}
+
+
+def _stem(w):
+    if len(w) > 6:
+        return w[:6]
+    if len(w) > 3 and w.endswith("s"):
+        return w[:-1]
+    return w
+
+
+def text_stems(text):
+    t = norm(text).replace("'", "").replace("\u2019", "")
+    return [_stem(w) for w in _WORD.findall(t) if w not in _STOP and len(w) > 1]
+
+
+def lexical_score(doc_stems, terms):
+    """0..1, with diminishing returns for each extra matching theme term."""
+    hits = []
+    for t in terms:
+        ts = text_stems(t)
+        if ts and all(s in doc_stems for s in ts):
+            hits.append(t)
+    return ((1.0 - 0.5 ** len(hits)) if hits else 0.0), hits
