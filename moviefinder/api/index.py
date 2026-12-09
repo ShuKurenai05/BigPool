@@ -128,3 +128,10 @@ def api_discover(
         return discover(f)
     except TMDBError as e:
         raise HTTPException(status_code=502, detail=str(e))
+
+from fastapi import Request
+
+
+@app.get("/{full_path:path}")
+def debug_catch(full_path: str, request: Request):
+    return {"saw_path": request.url.path, "full_path": full_path, "build": BUILD}
