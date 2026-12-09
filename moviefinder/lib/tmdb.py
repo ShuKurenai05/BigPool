@@ -232,6 +232,8 @@ def build_discover(f):
     if kids:
         p["with_keywords"] = "|".join(dict.fromkeys(kids))
 
+    return kind, p, notes
+
 
 def _slim(item):
     date = item.get("release_date") or item.get("first_air_date") or ""
