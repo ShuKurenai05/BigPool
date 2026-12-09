@@ -57,21 +57,31 @@ def tmdb_get(path, params=None, retries=3):
     raise TMDBError("TMDB unreachable after %d tries (%s)" % (retries, last))
 
 
-# Temporary in-memory cache. Step 3 replaces this with Neon.
-_cache = {}
+TTL_REF = 30 * 24 * 3600       # genre / country / language lists
+TTL_NAME = 7 * 24 * 3600       # person and keyword lookups
+TTL_DISCOVER = 6 * 3600        # discover results
+
+_mem = {}
 
 
-def _cached(key, loader):
-    if key not in _cache:
-        _cache[key] = loader()
-    return _cache[key]
+def cached(key, ttl, loader):
+    now = time.time()
+    hit = _mem.get(key)
+    if hit and now - hit[0] < ttl:
+        return hit[1]
+    ok, val = db.cache_get(key, ttl)
+    if not ok:
+        val = loader()
+        db.cache_set(key, val)
+    _mem[key] = (now, val)
+    return val
 
 
 def genre_map(kind):
     def load():
         data = tmdb_get("/genre/%s/list" % kind)
         return {g["name"].lower(): g["id"] for g in data["genres"]}
-    return _cached(("genres", kind), load)
+    return cached("genres:" + kind, TTL_REF, load)
 
 
 def country_map():
@@ -82,7 +92,7 @@ def country_map():
             m[code.lower()] = code
             m[c["english_name"].lower()] = code
         return m
-    return _cached("countries", load)
+    return cached("countries", TTL_REF, load)
 
 
 def language_map():
@@ -95,19 +105,23 @@ def language_map():
             if l.get("name"):
                 m[l["name"].lower()] = code
         return m
-    return _cached("languages", load)
+    return cached("languages", TTL_REF, load)
 
 
 def find_person(name):
-    data = tmdb_get("/search/person", {"query": name})
-    res = data.get("results") or []
-    return res[0]["id"] if res else None
+    def load():
+        data = tmdb_get("/search/person", {"query": name})
+        res = data.get("results") or []
+        return res[0]["id"] if res else None
+    return cached("person:" + name.strip().lower(), TTL_NAME, load)
 
 
 def find_keyword(text):
-    data = tmdb_get("/search/keyword", {"query": text})
-    res = data.get("results") or []
-    return res[0]["id"] if res else None
+    def load():
+        data = tmdb_get("/search/keyword", {"query": text})
+        res = data.get("results") or []
+        return res[0]["id"] if res else None
+    return cached("keyword:" + text.strip().lower(), TTL_NAME, load)
 
 
 SORTS = {
@@ -227,7 +241,12 @@ def _slim(item):
 
 def discover(f):
     kind, params, notes = build_discover(f)
-    data = tmdb_get("/discover/" + kind, params)
+    digest = hashlib.sha1(json.dumps(params, sort_keys=True).encode()).hexdigest()
+    data = cached(
+        "discover:%s:%s" % (kind, digest),
+        TTL_DISCOVER,
+        lambda: tmdb_get("/discover/" + kind, params),
+    )
     return {
         "kind": kind,
         "page": data.get("page"),
