@@ -1,5 +1,5 @@
 import traceback
-
+from lib.router import ask as ask_router
 from fastapi.responses import JSONResponse, PlainTextResponse
 import time
 import os
@@ -23,7 +23,7 @@ try:  # local dev only; on Vercel the env vars come from project settings
 except ImportError:
     pass
 
-BUILD = "step4"
+BUILD = "step5"
 
 app = FastAPI()
 
@@ -229,5 +229,31 @@ class RestorePath:
                 scope["query_string"] = urlencode(qs, doseq=True).encode()
         await self.inner(scope, receive, send)
 
+@app.get("/api/ask")
+def api_ask(q: str = Query(..., min_length=2, max_length=300)):
+    try:
+        return ask_router(q)
+    except TMDBError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={"error": type(e).__name__, "detail": str(e)[:200]},
+        )
 
+
+@app.get("/api/groq-models")
+def api_groq_models():
+    """Temporary helper: which model ids does this key see?"""
+    try:
+        r = httpx.get(
+            "https://api.groq.com/openai/v1/models",
+            headers={"Authorization": "Bearer " + os.environ.get("GROQ_API_KEY", "")},
+            timeout=8,
+        )
+        return {"status": r.status_code,
+                "models": sorted(m["id"] for m in r.json().get("data", []))}
+    except Exception as e:
+        return {"error": type(e).__name__}
+        
 app = RestorePath(app)
