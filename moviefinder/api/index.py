@@ -1,3 +1,6 @@
+from typing import Optional
+from fastapi import HTTPException
+from lib.tmdb import TMDBError, discover
 import os
 
 import httpx
@@ -87,3 +90,41 @@ def health(deep: bool = False):
         out["groq"] = _check_groq()
         out["db"] = _check_db()
     return out
+
+def _split(s):
+    return [x.strip() for x in s.split(",") if x.strip()] if s else []
+
+
+@app.get("/api/discover")
+def api_discover(
+    kind: str = "movie",
+    genres: str = "",
+    year_from: Optional[int] = None,
+    year_to: Optional[int] = None,
+    languages: str = "",
+    countries: str = "",
+    min_rating: Optional[float] = None,
+    min_votes: Optional[int] = None,
+    cast: str = "",
+    keywords: str = "",
+    sort: str = "popularity.desc",
+    page: int = 1,
+):
+    f = {
+        "kind": kind,
+        "genres": _split(genres),
+        "year_from": year_from,
+        "year_to": year_to,
+        "languages": _split(languages),
+        "countries": _split(countries),
+        "min_rating": min_rating,
+        "min_votes": min_votes,
+        "cast": _split(cast),
+        "keywords": _split(keywords),
+        "sort": sort,
+        "page": page,
+    }
+    try:
+        return discover(f)
+    except TMDBError as e:
+        raise HTTPException(status_code=502, detail=str(e))
