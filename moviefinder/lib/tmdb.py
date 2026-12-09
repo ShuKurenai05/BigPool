@@ -254,4 +254,5 @@ def discover(f):
         "total_results": data.get("total_results"),
         "notes": notes,
         "results": [_slim(x) for x in data.get("results") or []],
+        "cache_error": db.last_error,
     }
