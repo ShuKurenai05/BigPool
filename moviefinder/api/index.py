@@ -140,3 +140,22 @@ from fastapi import Request
 @app.get("/{full_path:path}")
 def debug_catch(full_path: str, request: Request):
     return {"saw_path": request.url.path, "full_path": full_path, "build": BUILD}
+
+class RestorePath:
+    """On Vercel the rewrite hides the real path; put it back from ?__p=."""
+
+    def __init__(self, inner):
+        self.inner = inner
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"].rstrip("/") == "/api/index":
+            qs = parse_qs(scope.get("query_string", b"").decode())
+            orig = qs.pop("__p", [None])[0]
+            if orig is not None:
+                scope["path"] = "/api/" + orig
+                scope["raw_path"] = scope["path"].encode()
+                scope["query_string"] = urlencode(qs, doseq=True).encode()
+        await self.inner(scope, receive, send)
+
+
+app = RestorePath(app)
