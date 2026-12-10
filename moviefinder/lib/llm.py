@@ -6,7 +6,7 @@ import httpx
 
 URL = "https://api.groq.com/openai/v1/chat/completions"
 # Used only when GROQ_MODEL is not set. Tried in order.
-CANDIDATES = ["llama-3.3-70b-versatile", "openai/gpt-oss-20b", "llama-3.1-8b-instant"]
+CANDIDATES = ["openai/gpt-oss-120b", "openai/gpt-oss-20b", "qwen/qwen3.8-27b"]
 
 INTENTS = ("title", "franchise", "search")
 SORTS = ("popularity.desc", "vote_average.desc", "date.desc", "date.asc", "revenue.desc")
@@ -75,8 +75,18 @@ def _models():
             out.append(m)
     return out
 
+def _extract_json(text):
+    if not isinstance(text, str):
+        return None
+    a, b = text.find("{"), text.rfind("}")
+    if a == -1 or b <= a:
+        return None
+    try:
+        return json.loads(text[a:b + 1])
+    except ValueError:
+        return None
 
-def chat_json(system, user, max_tokens=1200):
+def chat_json(system, user, max_tokens=2500):
     """Returns (parsed_json, model_used). Raises LLMError listing every failure."""
     key = os.environ.get("GROQ_API_KEY", "")
     errors = []
@@ -94,25 +104,34 @@ def chat_json(system, user, max_tokens=1200):
         if model.startswith("openai/gpt-oss"):
             body["reasoning_effort"] = "low"
         try:
-            r = httpx.post(URL, headers={"Authorization": "Bearer " + key}, json=body, timeout=15)
+            r = httpx.post(URL, headers={"Authorization": "Bearer " + key}, json=body, timeout=20)
         except httpx.TransportError as e:
             errors.append("%s: %s" % (model, type(e).__name__))
             continue
         if r.status_code != 200:
-            msg = r.text
+            msg, failed = r.text, None
             try:
-                msg = r.json()["error"]["message"]
+                err = r.json()["error"]
+                msg, failed = err.get("message", msg), err.get("failed_generation")
             except Exception:
                 pass
-            errors.append("%s HTTP %d: %s" % (model, r.status_code, msg[:110]))
+            salvaged = _extract_json(failed)
+            if salvaged is not None:
+                return salvaged, model + " (salvaged)"
+            errors.append("%s HTTP %d: %s" % (model, r.status_code, str(msg)[:110]))
             continue
         try:
             content = r.json()["choices"][0]["message"]["content"]
-            return json.loads(content), model
         except Exception:
-            errors.append("%s: unparseable reply" % model)
+            errors.append("%s: unreadable reply" % model)
+            continue
+        parsed = _extract_json(content)
+        if parsed is None:
+            errors.append("%s: no JSON in reply" % model)
+            continue
+        return parsed, model
     raise LLMError(" | ".join(errors) or "no model tried")
-
+    
 def _str_list(v, limit=6, maxlen=60):
     if isinstance(v, str):
         v = [v]
@@ -183,7 +202,7 @@ def rerank(query, items):
         '{"scores":[{"id":<number from the list>,"score":<0-10>}]} covering every id.'
     )
     parsed, _model = chat_json(system, "Search: %s\n\nCandidates:\n%s" % (query, "\n".join(lines)),
-                               max_tokens=1500)
+                               max_tokens=3000)
     out = {}
     scores = parsed.get("scores") if isinstance(parsed, dict) else None
     for s in scores or []:
