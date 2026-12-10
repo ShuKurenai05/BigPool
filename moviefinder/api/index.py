@@ -1,3 +1,4 @@
+from lib import db
 import traceback
 from lib.router import ask as ask_router, find as find_router
 from fastapi.responses import JSONResponse, PlainTextResponse
@@ -8,10 +9,10 @@ from urllib.parse import parse_qs, urlencode
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from typing import Optional
-from fastapi import HTTPException, Query
+from fastapi import HTTPException, Query, Request
 
 from lib import db
-from lib.tmdb import TMDBError, discover, meta
+from lib.tmdb import TMDBError, discover, meta, title_details, trending
 
 
 import httpx
@@ -23,127 +24,17 @@ try:  # local dev only; on Vercel the env vars come from project settings
 except ImportError:
     pass
 
-BUILD = "step7"
+BUILD = "step8"
 
 app = FastAPI()
 
-
-def _err(e):
-    msg = str(e).strip().splitlines()[0] if str(e).strip() else ""
-    return {"error": type(e).__name__, "msg": msg[:200]}
-
-
-def _check_tmdb():
-    try:
-        r = httpx.get(
-            "https://api.themoviedb.org/3/configuration",
-            params={"api_key": os.environ.get("TMDB_API_KEY", "")},
-            timeout=8,
-        )
-        return {"status": r.status_code}
-    except Exception as e:
-        return _err(e)
-
-
-def _check_groq():
-    try:
-        r = httpx.get(
-            "https://api.groq.com/openai/v1/models",
-            headers={"Authorization": "Bearer " + os.environ.get("GROQ_API_KEY", "")},
-            timeout=8,
-        )
-        return {"status": r.status_code}
-    except Exception as e:
-        return _err(e)
-
-
-def _check_db():
-    try:
-        import psycopg2
-        conn = psycopg2.connect(os.environ.get("DATABASE_URL", ""), connect_timeout=8)
-        cur = conn.cursor()
-        cur.execute("SELECT 1")
-        cur.fetchone()
-        conn.close()
-        return {"status": "ok"}
-    except Exception as e:
-        return _err(e)
-
-
-def _shape(name, expect_prefix=None):
-    v = os.environ.get(name, "")
-    return {
-        "len": len(v),
-        "has_angle": "<" in v or ">" in v,
-        "has_quote": '"' in v or "'" in v,
-        "has_space": " " in v,
-        "prefix_ok": v.startswith(expect_prefix) if expect_prefix else None,
-    }
-
-
 @app.get("/api/health")
-def health(deep: bool = False):
-    out = {
-        "ok": True,
-        "build": BUILD,
-        "env_present": {
-            k: bool(os.environ.get(k))
-            for k in ("TMDB_API_KEY", "DATABASE_URL", "GROQ_API_KEY")
-        },
-        "shape": {
-            "TMDB_API_KEY": _shape("TMDB_API_KEY"),
-            "GROQ_API_KEY": _shape("GROQ_API_KEY", "gsk_"),
-            "DATABASE_URL": _shape("DATABASE_URL", "postgresql://"),
-        },
-    }
-    if deep:
-        out["tmdb"] = _check_tmdb()
-        out["groq"] = _check_groq()
-        out["db"] = _check_db()
-    return out
+def health():
+    return {"ok": True, "build": BUILD}
 
 def _split(s):
     return [x.strip() for x in s.split(",") if x.strip()] if s else []
 
-
-@app.get("/api/discover")
-def api_discover(
-    kind: str = "movie",
-    genres: str = "",
-    year_from: Optional[int] = None,
-    year_to: Optional[int] = None,
-    languages: str = "",
-    countries: str = "",
-    min_rating: Optional[float] = None,
-    min_votes: Optional[int] = None,
-    cast: str = "",
-    keywords: str = "",
-    sort: str = "popularity.desc",
-    page: int = 1,
-):
-    f = {
-        "kind": kind,
-        "genres": _split(genres),
-        "year_from": year_from,
-        "year_to": year_to,
-        "languages": _split(languages),
-        "countries": _split(countries),
-        "min_rating": min_rating,
-        "min_votes": min_votes,
-        "cast": _split(cast),
-        "keywords": _split(keywords),
-        "sort": sort,
-        "page": page,
-    }
-    try:
-        t0 = time.time()
-        out = discover(f)
-        out["ms"] = int((time.time() - t0) * 1000)
-        return out
-    except TMDBError as e:
-        raise HTTPException(status_code=502, detail=str(e))
-    except Exception:
-        return PlainTextResponse(traceback.format_exc(), status_code=500)
 
 @app.get("/api/meta")
 def api_meta(kind: str = "movie"):
@@ -275,19 +166,40 @@ def api_ask(q: str = Query(..., min_length=2, max_length=300)):
             content={"error": type(e).__name__, "detail": str(e)[:200]},
         )
 
+def _client_ip(request: Request):
+    fwd = request.headers.get("x-forwarded-for", "")
+    if fwd:
+        return fwd.split(",")[0].strip()
+    return request.client.host if request.client else "unknown"
 
-@app.get("/api/groq-models")
-def api_groq_models():
-    """Temporary helper: which model ids does this key see?"""
+
+def _limit(request: Request, bucket, per_minute, per_day):
+    ip = _client_ip(request)
+    if (db.hit("%s:%s:m" % (bucket, ip), 60) > per_minute
+            or db.hit("%s:%s:d" % (bucket, ip), 86400) > per_day):
+        raise HTTPException(status_code=429, detail="Too many searches. Please wait a minute and try again.")
+
+
+@app.get("/api/trending")
+def api_trending(request: Request):
+    region = (request.headers.get("x-vercel-ip-country") or "IN").upper()[:2]
     try:
-        r = httpx.get(
-            "https://api.groq.com/openai/v1/models",
-            headers={"Authorization": "Bearer " + os.environ.get("GROQ_API_KEY", "")},
-            timeout=8,
-        )
-        return {"status": r.status_code,
-                "models": sorted(m["id"] for m in r.json().get("data", []))}
-    except Exception as e:
-        return {"error": type(e).__name__}
+        return {"region": region, "items": trending()}
+    except TMDBError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@app.get("/api/title")
+def api_title(
+    request: Request,
+    kind: str = Query("movie", pattern="^(movie|tv)$"),
+    id: int = Query(..., ge=1),
+    region: str = Query("IN", min_length=2, max_length=2),
+):
+    _limit(request, "title", 60, 1500)
+    try:
+        return title_details(kind, id, region)
+    except TMDBError as e:
+        raise HTTPException(status_code=502, detail=str(e))
         
 app = RestorePath(app)
