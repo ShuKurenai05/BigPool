@@ -39,7 +39,8 @@ def build_system(genres):
         "sort is one of: " + ", ".join(SORTS) + ".\n"
         '- "themes": 4 to 10 short English words or phrases likely to appear in the plot summary of the '
         "title the user wants: key concepts, distinctive nouns and synonyms. Correct spelling mistakes. "
-        "Use [] when the request is only attributes (genre, year, language, country, rating, actors).\n\n"
+        "Use [] when the request is only attributes (genre, year, language, country, rating, actors). "
+        "Never put a language, country, genre, year or person's name in themes; those belong in filters.\n\n"
         "Rules:\n"
         '- "new", "latest", "recent": year_from ' + recent + ' and sort "date.desc".\n'
         '- "old", "classic": year_to 1995.\n'
