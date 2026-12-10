@@ -241,6 +241,11 @@ def ask(q):
     t0 = time.time()
     q = " ".join(q.split())[:300]
     notes = []
+    hits = _exact_title_hits(q)
+    if hits:
+        plan = {"intent": "title", "kind": "movie", "title": q, "candidates": [],
+                "themes": [], "filters": {"keywords": []}, "model": None}
+        return _pack(plan, "title", hits, notes, t0)
     try:
         plan = interpret(q)
     except llm.LLMError as e:
