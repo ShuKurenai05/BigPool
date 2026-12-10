@@ -187,6 +187,24 @@ footer{text-align:center;color:var(--muted);font-size:12px;padding:26px 18px 40p
 footer a{color:#c9cfe0}
 @media (max-width:640px){.form{grid-template-columns:1fr}.dmain{grid-template-columns:1fr;margin-top:-70px}.dposter{max-width:150px}.dtext{padding-top:0}.grid{grid-template-columns:repeat(2,1fr);gap:14px}}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}.card{opacity:1}}
+/* performance overrides */
+.grain{display:none}
+.blob{filter:none;will-change:transform}
+.top,.ghost,.rg,.heart,#scrim,.sheet,.sh{-webkit-backdrop-filter:none;backdrop-filter:none}
+.top{background:linear-gradient(rgba(7,8,13,.94),rgba(7,8,13,.7) 70%,rgba(7,8,13,0))}
+.sheet{background:rgba(12,14,22,.985)}
+.sh{background:rgba(12,14,22,.96)}
+#scrim{background:rgba(3,4,8,.72)}
+.rg,.heart{background:rgba(7,8,13,.82)}
+.searchbox{animation:none;box-shadow:0 10px 40px -18px rgba(255,94,126,.5)}
+.searchbox:focus-within{animation:flow 8s linear infinite}
+.mtrack{will-change:transform}
+.poster{transition:transform .2s ease}
+.card:hover .poster{box-shadow:0 18px 40px -20px #000;border-color:rgba(255,255,255,.3)}
+.lite .blob,.lite .mtrack,.lite .searchbox{animation:none!important}
+.lite .card{animation:none;opacity:1}
+.lite .poster{transform:none!important}
+.lite .poster::after{display:none}
 </style>
 </head>
 <body>
@@ -245,6 +263,7 @@ footer a{color:#c9cfe0}
   <footer>
     This product uses the TMDB API but is not endorsed or certified by TMDB.<br>
     Where-to-watch data is provided by <a href="https://www.justwatch.com" target="_blank" rel="noopener noreferrer">JustWatch</a> via TMDB.
+    <br><button id="liteBtn" class="ghost" type="button" style="margin-top:10px;font-size:12px"></button>
   </footer>
 </div>
 
@@ -302,6 +321,9 @@ footer a{color:#c9cfe0}
   };
   var reduced = window.matchMedia && matchMedia("(prefers-reduced-motion: reduce)").matches;
   var canHover = window.matchMedia && matchMedia("(hover: hover)").matches;
+  var lite = store.get("mf_lite") === "1" ||
+  (store.get("mf_lite") == null && ((navigator.hardwareConcurrency || 8) <= 4 || (navigator.deviceMemory || 8) <= 4));
+  if (lite) document.documentElement.classList.add("lite");
 
   var state = {
     kind: "movie", genres: new Set(), mode: null, page: 1, totalPages: 1, results: [],
@@ -722,7 +744,7 @@ footer a{color:#c9cfe0}
     function row(list, cls) {
       var four = list.concat(list, list, list);
       return '<div class="mrow ' + cls + '"><div class="mtrack">' + four.map(function (x) {
-        return '<img src="' + esc(x.poster) + '" alt="" loading="lazy" data-id="' + x.id + '" data-kind="' + esc(x.kind) + '">';
+        return '<img src="' + esc(x.poster.replace("/w342/", "/w185/")) + '" alt="" loading="lazy" data-id="' + x.id + '" data-kind="' + esc(x.kind) + '">';
       }).join("") + "</div></div>";
     }
     $("marquee").innerHTML = row(items.slice(0, half), "l") + row(items.slice(half), "r");
@@ -801,22 +823,27 @@ footer a{color:#c9cfe0}
   $("grid").addEventListener("keydown", function (e) {
     if (e.key === "Enter" && e.target.classList.contains("card")) openTitle(e.target.dataset.kind, e.target.dataset.id);
   });
-  if (canHover && !reduced) {
-    $("grid").addEventListener("mousemove", function (e) {
-      var p = e.target.closest(".poster");
-      if (!p) return;
+  if (canHover && !reduced && !lite) {
+  var raf = 0;
+  $("grid").addEventListener("mousemove", function (e) {
+    var p = e.target.closest(".poster");
+    if (!p || raf) return;
+    var cx = e.clientX, cy = e.clientY;
+    raf = requestAnimationFrame(function () {
+      raf = 0;
       var r = p.getBoundingClientRect();
-      var x = (e.clientX - r.left) / r.width - 0.5, y = (e.clientY - r.top) / r.height - 0.5;
+      var x = (cx - r.left) / r.width - 0.5, y = (cy - r.top) / r.height - 0.5;
       p.style.setProperty("--rx", (-y * 9).toFixed(2) + "deg");
       p.style.setProperty("--ry", (x * 11).toFixed(2) + "deg");
       p.style.setProperty("--mx", ((x + 0.5) * 100).toFixed(1) + "%");
       p.style.setProperty("--my", ((y + 0.5) * 100).toFixed(1) + "%");
     });
-    $("grid").addEventListener("mouseleave", function (e) {
-      if (e.target.classList && e.target.classList.contains("poster")) {
-        e.target.style.setProperty("--rx", "0deg");
-        e.target.style.setProperty("--ry", "0deg");
-      }
+  });
+  $("grid").addEventListener("mouseleave", function (e) {
+    if (e.target.classList && e.target.classList.contains("poster")) {
+      e.target.style.setProperty("--rx", "0deg");
+      e.target.style.setProperty("--ry", "0deg");
+     }
     }, true);
   }
   $("marquee").addEventListener("click", function (e) {
@@ -854,6 +881,8 @@ footer a{color:#c9cfe0}
   });
 
   /* ---------- start ---------- */
+  $("liteBtn").textContent = lite ? "Effects: reduced (tap to restore)" : "Reduce effects";
+  $("liteBtn").addEventListener("click", function () { store.set("mf_lite", lite ? "0" : "1"); location.reload(); });
   putList(getList());
   if (!reduced) typer(); else $("q").placeholder = "Describe it your way...";
   loadMeta("movie").catch(function (e) { showError("Could not load filter options: " + e.message); });
