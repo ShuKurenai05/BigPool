@@ -47,7 +47,9 @@ def api_meta(kind: str = "movie"):
 @app.get("/api/search")
 
 @app.get("/api/find")
+@app.get("/api/find")
 def api_find(
+    request: Request,
     kind: str = Query("movie", pattern="^(movie|tv)$"),
     genres: str = "",
     year_from: Optional[int] = Query(None, ge=1870, le=2100),
@@ -59,6 +61,7 @@ def api_find(
     cast: str = "",
     themes: str = Query("", max_length=300),
 ):
+    _limit(request, "find", 12, 150)
     th = _split(themes)[:10]
     f = {
         "kind": kind, "genres": _split(genres), "year_from": year_from, "year_to": year_to,
@@ -79,6 +82,7 @@ def api_find(
         raise HTTPException(status_code=502, detail=str(e))
     except Exception as e:
         return JSONResponse(status_code=500, content={"error": type(e).__name__, "detail": str(e)[:200]})
+
 def api_search(
     kind: str = Query("movie", pattern="^(movie|tv)$"),
     genres: str = "",
@@ -155,7 +159,8 @@ class RestorePath:
         await self.inner(scope, receive, send)
 
 @app.get("/api/ask")
-def api_ask(q: str = Query(..., min_length=2, max_length=300)):
+def api_ask(request: Request, q: str = Query(..., min_length=2, max_length=300)):
+    _limit(request, "ask", 12, 150)
     try:
         return ask_router(q)
     except TMDBError as e:
