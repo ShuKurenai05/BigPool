@@ -227,7 +227,7 @@ def ask(q):
         plan = {"intent": "search" if long_q else "title", "kind": "movie", "title": q,
                 "candidates": [], "themes": words if long_q else [],
                 "filters": {"keywords": []}, "model": None}
-        notes.append("AI step unavailable (%s); matched on your words only" % str(e)[:100])
+        notes.append("AI step unavailable (%s); matched on your words only" % str(e)[:400])
 
     intent = plan["intent"]
 
