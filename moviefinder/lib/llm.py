@@ -68,8 +68,12 @@ def build_system(genres):
 
 
 def _models():
-    m = os.environ.get("GROQ_MODEL", "").strip()
-    return [m] if m else CANDIDATES
+    first = os.environ.get("GROQ_MODEL", "").strip()
+    out = [first] if first else []
+    for m in CANDIDATES:
+        if m not in out:
+            out.append(m)
+    return out
 
 
 def chat_json(system, user, max_tokens=1200):
@@ -94,7 +98,7 @@ def chat_json(system, user, max_tokens=1200):
         except httpx.TransportError as e:
             last = type(e).__name__
             continue
-        if r.status_code in (400, 404):
+        if r.status_code in (400, 404, 429, 500, 502, 503):
             last = "HTTP %d on %s: %s" % (r.status_code, model, r.text[:120])
             continue
         if r.status_code != 200:
@@ -167,7 +171,7 @@ def rerank(query, items):
     items: dicts with title, year, overview. Returns {1-based index: score}."""
     lines = []
     for i, it in enumerate(items, 1):
-        ov = (it.get("overview") or "")[:220].replace("\n", " ")
+        ov = (it.get("overview") or "")[:200].replace("\n", " ")
         lines.append("%d | %s (%s) | %s" % (i, it.get("title"), it.get("year") or "?", ov))
     system = (
         "You judge how well each movie or TV show matches a user's search. Score each 0-10: "
