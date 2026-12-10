@@ -140,7 +140,7 @@ def _rank(plan, query):
         stems = set(tmdb.text_stems((it.get("title") or "") + " " + (it.get("overview") or "")))
         it["lex"], it["hits"] = tmdb.lexical_score(stems, themes)
 
-    top = sorted(pool.values(), key=_prelim, reverse=True)[:24]
+    top = sorted(pool.values(), key=_prelim, reverse=True)[:18]
 
     # 5. AI re-rank over the descriptions
     rr, degraded = None, False
@@ -222,9 +222,12 @@ def ask(q):
     try:
         plan = interpret(q)
     except llm.LLMError as e:
-        plan = {"intent": "title", "kind": "movie", "title": q, "candidates": [],
-                "themes": [], "filters": {}, "model": None}
-        notes.append("AI step unavailable (%s); used a plain title search" % str(e)[:120])
+        words = [w for w in tmdb._WORD.findall(tmdb.norm(q)) if len(w) > 3 and w not in tmdb._STOP][:8]
+        long_q = len(q.split()) >= 4 and bool(words)
+        plan = {"intent": "search" if long_q else "title", "kind": "movie", "title": q,
+                "candidates": [], "themes": words if long_q else [],
+                "filters": {"keywords": []}, "model": None}
+        notes.append("AI step unavailable (%s); matched on your words only" % str(e)[:100])
 
     intent = plan["intent"]
 
