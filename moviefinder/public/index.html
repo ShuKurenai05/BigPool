@@ -254,9 +254,8 @@ footer a{color:#c9cfe0}
     <ul id="notes"></ul>
     <div id="grid" class="grid"></div>
     <div id="pager" hidden>
-      <button id="prev" type="button">&larr; Prev</button>
+      <button id="more" type="button">Show more</button>
       <span id="pg"></span>
-      <button id="next" type="button">Next &rarr;</button>
     </div>
   </main>
 
@@ -641,11 +640,12 @@ footer a{color:#c9cfe0}
     $("grid").innerHTML = s;
   }
   function updatePager() {
-    var show = state.mode === "search" && state.totalPages > 1;
+    var show = state.mode === "search" && state.page < state.totalPages;
     $("pager").hidden = !show;
-    $("prev").disabled = state.busy || state.page <= 1;
-    $("next").disabled = state.busy || state.page >= state.totalPages;
-    $("pg").textContent = "Page " + state.page + " of " + state.totalPages;
+    $("more").disabled = state.busy;
+    $("more").textContent = state.busy ? "Loading..." : "Show more";
+    $("pg").textContent = "Showing " + state.results.length.toLocaleString() +
+      (state.total ? " of " + state.total.toLocaleString() : "");
   }
   function render() {
     var list = state.mode === "ask" ? clientSorted(state.results, state.sort) : state.results;
@@ -654,11 +654,11 @@ footer a{color:#c9cfe0}
       : '<div class="empty"><div class="big">&empty;</div><p>Nothing matched. Try fewer filters, or describe it differently.</p></div>';
     updatePager();
   }
-  function setBusy(on) {
+  function setBusy(on, keep) {
     state.busy = on;
     $("askBtn").disabled = on;
     $("goBtn").disabled = on;
-    if (on) { $("meta").textContent = "Searching..."; skeleton(); }
+    if (on && !keep) { $("meta").textContent = "Searching..."; skeleton(); }
     updatePager();
   }
   function enterResults() {
@@ -669,20 +669,28 @@ footer a{color:#c9cfe0}
   function failed(e) { state.results = []; render(); showError(e.message); }
 
   /* ---------- searching ---------- */
-  async function runSearch(page, extraNotes) {
+  async function runSearch(page, extraNotes, append) {
     state.mode = "search";
     state.page = page || 1;
     var params = Object.assign(formParams(), { sort: state.sort === "relevance" ? "popularity.desc" : state.sort, page: state.page });
-    enterResults();
-    setBusy(true);
+    if (!append) enterResults();
+    setBusy(true, append);
     try {
       var d = await api("/api/search", params);
-      state.results = d.results;
       state.totalPages = d.meta.total_pages || 1;
-      showMeta(Number(d.meta.total_results || 0).toLocaleString() + " results · " + d.meta.ms + " ms");
-      showNotes((extraNotes || []).concat(d.notes));
-      render();
-    } catch (e) { failed(e); } finally { setBusy(false); }
+      state.total = d.meta.total_results || 0;
+      if (append) {
+        state.results = state.results.concat(d.results);
+        $("grid").insertAdjacentHTML("beforeend", d.results.map(function (r, i) { return card(r, i); }).join(""));
+      } else {
+        state.results = d.results;
+        showNotes((extraNotes || []).concat(d.notes));
+        render();
+      }
+      showMeta(Number(state.total).toLocaleString() + " results · " + d.meta.ms + " ms");
+    } catch (e) {
+      if (append) { state.page = Math.max(1, state.page - 1); showError(e.message); } else { failed(e); }
+    } finally { setBusy(false, append); }
   }
   async function runAsk() {
     var q = $("q").value.trim();
@@ -804,8 +812,7 @@ footer a{color:#c9cfe0}
     state.sort = $("sort").value;
     if (state.mode === "search") runSearch(1); else if (state.mode === "ask") render();
   });
-  $("prev").addEventListener("click", function () { runSearch(state.page - 1); });
-  $("next").addEventListener("click", function () { runSearch(state.page + 1); });
+  $("more").addEventListener("click", function () { runSearch(state.page + 1, null, true); });
 
   $("grid").addEventListener("click", function (e) {
     var h = e.target.closest('[data-act="heart"]');
