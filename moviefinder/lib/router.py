@@ -214,6 +214,28 @@ def _pack(plan, intent, results, notes, t0, total=None, pages=1):
         "cache_error": db.last_error,
     }
 
+def _title_key(s):
+    words = tmdb._WORD.findall(tmdb.norm(s))
+    if words and words[0] in ("the", "a", "an"):
+        words = words[1:]
+    return " ".join(words)
+
+
+def _exact_title_hits(q):
+    """If the text is exactly a known title, answer without calling the AI."""
+    if len(q.split()) > 8:
+        return None
+    try:
+        results = tmdb.search_titles(q)
+    except tmdb.TMDBError:
+        return None
+    key = _title_key(q)
+    if not key:
+        return None
+    exact = [r for r in results if _title_key(r.get("title")) == key]
+    if not exact:
+        return None
+    return exact + [r for r in results if r not in exact]
 
 def ask(q):
     t0 = time.time()
