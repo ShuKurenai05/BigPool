@@ -154,6 +154,7 @@ def api_meta(kind: str = "movie"):
 
 
 @app.get("/api/search")
+
 @app.get("/api/find")
 def api_find(
     kind: str = Query("movie", pattern="^(movie|tv)$"),
@@ -168,8 +169,6 @@ def api_find(
     themes: str = Query("", max_length=300),
 ):
     th = _split(themes)[:10]
-    if not th:
-        raise HTTPException(status_code=400, detail="themes is required (use /api/search for filter-only searches)")
     f = {
         "kind": kind, "genres": _split(genres), "year_from": year_from, "year_to": year_to,
         "languages": _split(languages), "countries": _split(countries),
@@ -177,6 +176,13 @@ def api_find(
         "keywords": [], "sort": None,
     }
     try:
+        if not th:
+            out = discover(f)
+            return {
+                "meta": {"kind": out["kind"], "total_results": out["total_results"],
+                         "total_pages": 1, "ms": 0},
+                "notes": out["notes"], "results": out["results"], "cache_error": None,
+            }
         return find_router(f, th)
     except TMDBError as e:
         raise HTTPException(status_code=502, detail=str(e))
