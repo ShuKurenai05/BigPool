@@ -7,7 +7,7 @@ from lib import db, llm, tmdb
 
 TTL_LLM = 30 * 24 * 3600
 TTL_FIND = 6 * 3600
-PLAN_V = "v4"   # bump when the prompt or ranking logic changes
+PLAN_V = "v5"   # bump when the prompt or ranking logic changes
 
 
 def interpret(q):
