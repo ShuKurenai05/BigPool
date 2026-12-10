@@ -1,5 +1,7 @@
 import json
 import os
+import random
+import time
 
 import psycopg2
 
@@ -8,7 +10,13 @@ CREATE TABLE IF NOT EXISTS cache (
     key        TEXT PRIMARY KEY,
     value      JSONB NOT NULL,
     fetched_at TIMESTAMPTZ NOT NULL DEFAULT now()
-)
+);
+CREATE TABLE IF NOT EXISTS ratelimit (
+    key          TEXT NOT NULL,
+    window_start BIGINT NOT NULL,
+    n            INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (key, window_start)
+);
 """
 
 _conn = None
@@ -53,6 +61,21 @@ def _with_cursor(fn):
     raise last
 
 
+def _prune(cur):
+    """Keep the free-tier storage bounded. Called on ~2% of cache writes."""
+    cur.execute(
+        "DELETE FROM cache WHERE fetched_at < now() - interval '1 day' AND ("
+        "key LIKE 'find:%' OR key LIKE 'discover:%' OR key LIKE 'detail:%' "
+        "OR key LIKE 'trending:%' OR key LIKE 'title:%')"
+    )
+    cur.execute("DELETE FROM cache WHERE fetched_at < now() - interval '30 days'")
+    cur.execute(
+        "DELETE FROM cache WHERE key IN (SELECT key FROM cache ORDER BY fetched_at ASC "
+        "LIMIT GREATEST((SELECT count(*) FROM cache) - 4000, 0))"
+    )
+    cur.execute("DELETE FROM ratelimit WHERE window_start < %s", (int(time.time()) - 172800,))
+
+
 def cache_get(key, max_age_seconds):
     """Always returns a (hit, value) pair. Any DB problem counts as a miss."""
     global last_error
@@ -86,8 +109,29 @@ def cache_set(key, value):
             "ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value, fetched_at = now()",
             (key, json.dumps({"v": value})),
         )
+        if random.random() < 0.02:
+            _prune(cur)
 
     try:
         _with_cursor(q)
     except Exception as e:
         last_error = type(e).__name__ + ": " + str(e)[:150]
+
+
+def hit(key, window_seconds):
+    """Count one request in the current time window and return the new count.
+    Fails open (returns 0) if the database is unavailable."""
+    ws = int(time.time() // window_seconds) * window_seconds
+
+    def q(cur):
+        cur.execute(
+            "INSERT INTO ratelimit (key, window_start, n) VALUES (%s, %s, 1) "
+            "ON CONFLICT (key, window_start) DO UPDATE SET n = ratelimit.n + 1 RETURNING n",
+            (key, ws),
+        )
+        return cur.fetchone()[0]
+
+    try:
+        return _with_cursor(q)
+    except Exception:
+        return 0
