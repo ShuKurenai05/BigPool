@@ -9,14 +9,13 @@ from urllib.parse import parse_qs, urlencode
 sys.path.append(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 from typing import Optional
-from fastapi import HTTPException, Query, Request
+from fastapi import FastAPI, HTTPException, Query, Request
 
 from lib import db
 from lib.tmdb import TMDBError, discover, meta, title_details, trending
 
 
 import httpx
-from fastapi import FastAPI
 
 try:  # local dev only; on Vercel the env vars come from project settings
     from dotenv import load_dotenv
