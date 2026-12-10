@@ -77,9 +77,9 @@ def _models():
 
 
 def chat_json(system, user, max_tokens=1200):
-    """Returns (parsed_json, model_used). Raises LLMError."""
+    """Returns (parsed_json, model_used). Raises LLMError listing every failure."""
     key = os.environ.get("GROQ_API_KEY", "")
-    last = "no model tried"
+    errors = []
     for model in _models():
         body = {
             "model": model,
@@ -96,20 +96,22 @@ def chat_json(system, user, max_tokens=1200):
         try:
             r = httpx.post(URL, headers={"Authorization": "Bearer " + key}, json=body, timeout=15)
         except httpx.TransportError as e:
-            last = type(e).__name__
-            continue
-        if r.status_code in (400, 404, 429, 500, 502, 503):
-            last = "HTTP %d on %s: %s" % (r.status_code, model, r.text[:120])
+            errors.append("%s: %s" % (model, type(e).__name__))
             continue
         if r.status_code != 200:
-            raise LLMError("Groq HTTP %d" % r.status_code)
+            msg = r.text
+            try:
+                msg = r.json()["error"]["message"]
+            except Exception:
+                pass
+            errors.append("%s HTTP %d: %s" % (model, r.status_code, msg[:110]))
+            continue
         try:
             content = r.json()["choices"][0]["message"]["content"]
             return json.loads(content), model
         except Exception:
-            last = "unparseable reply from " + model
-    raise LLMError(last)
-
+            errors.append("%s: unparseable reply" % model)
+    raise LLMError(" | ".join(errors) or "no model tried")
 
 def _str_list(v, limit=6, maxlen=60):
     if isinstance(v, str):
