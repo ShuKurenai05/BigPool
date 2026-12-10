@@ -66,18 +66,23 @@ TTL_DISCOVER = 6 * 3600        # discover results
 _mem = {}
 
 
-def cached(key, ttl, loader):
+def cached(key, ttl, loader, persist=True):
     now = time.time()
     hit = _mem.get(key)
     if hit and now - hit[0] < ttl:
         return hit[1]
-    try:
-        ok, val = db.cache_get(key, ttl)
-    except Exception:
-        ok, val = False, None
+    ok, val = False, None
+    if persist:
+        try:
+            ok, val = db.cache_get(key, ttl)
+        except Exception:
+            ok, val = False, None
     if not ok:
         val = loader()
-        db.cache_set(key, val)
+        if persist:
+            db.cache_set(key, val)
+    if len(_mem) > 300:
+        _mem.clear()
     _mem[key] = (now, val)
     return val
 
@@ -384,7 +389,7 @@ def discover_pool(f, pages=5):
             raise TMDBError("TMDB discover failed")   # raising means: do not cache
         return [_slim(x) for lst in lists if lst for x in lst]
 
-    items = cached("pool:%s:%d:%s" % (kind, pages, digest), TTL_DISCOVER, load)
+    items = cached("pool:%s:%d:%s" % (kind, pages, digest), TTL_DISCOVER, load, persist=False)
     return kind, [dict(x, kind=kind) for x in items], notes
 
 
@@ -414,3 +419,97 @@ def lexical_score(doc_stems, terms):
         if ts and all(s in doc_stems for s in ts):
             hits.append(t)
     return ((1.0 - 0.5 ** len(hits)) if hits else 0.0), hits
+
+LOGO = "https://image.tmdb.org/t/p/w92"
+BACKDROP = "https://image.tmdb.org/t/p/w1280"
+PROFILE = "https://image.tmdb.org/t/p/w185"
+TTL_DETAIL = 12 * 3600
+
+
+def _prio(p):
+    v = p.get("display_priority")
+    return v if v is not None else 99
+
+
+def _provider_list(items):
+    return [
+        {"name": p.get("provider_name"),
+         "logo": (LOGO + p["logo_path"]) if p.get("logo_path") else None}
+        for p in sorted(items or [], key=_prio)
+    ]
+
+
+def _providers(block, region):
+    results = (block or {}).get("results") or {}
+    r = results.get(region) or {}
+    others = sorted(
+        k for k, v in results.items()
+        if k != region and (v.get("flatrate") or v.get("free") or v.get("ads"))
+    )
+    return {
+        "region": region,
+        "link": r.get("link"),
+        "stream": _provider_list(r.get("flatrate")),
+        "free": _provider_list((r.get("free") or []) + (r.get("ads") or [])),
+        "rent": _provider_list(r.get("rent")),
+        "buy": _provider_list(r.get("buy")),
+        "other_regions": others[:40],
+    }
+
+
+def title_details(kind, tid, region):
+    kind = kind if kind in ("movie", "tv") else "movie"
+    region = (region or "IN").upper()[:2]
+
+    def load():
+        d = tmdb_get("/%s/%d" % (kind, tid), {
+            "append_to_response": "credits,videos,watch/providers",
+            "include_video_language": "en,hi,ta,te,ml,kn,null",
+        })
+        wp = d.get("watch/providers")
+        if wp is None:
+            try:
+                wp = tmdb_get("/%s/%d/watch/providers" % (kind, tid))
+            except TMDBError:
+                wp = {}
+        date = d.get("release_date") or d.get("first_air_date") or ""
+        vids = [v for v in (d.get("videos") or {}).get("results", []) if v.get("site") == "YouTube"]
+        vids.sort(key=lambda v: (v.get("type") != "Trailer", not v.get("official")))
+        cast = [
+            {"name": c.get("name"), "character": c.get("character"),
+             "photo": (PROFILE + c["profile_path"]) if c.get("profile_path") else None}
+            for c in ((d.get("credits") or {}).get("cast") or [])[:10]
+        ]
+        runtime = d.get("runtime") or ((d.get("episode_run_time") or [None])[0])
+        return {
+            "id": d.get("id"), "kind": kind,
+            "title": d.get("title") or d.get("name"),
+            "tagline": d.get("tagline") or "",
+            "overview": d.get("overview") or "",
+            "year": date[:4] or None,
+            "runtime": runtime,
+            "seasons": d.get("number_of_seasons"),
+            "genres": [g.get("name") for g in d.get("genres") or []],
+            "rating": d.get("vote_average"), "votes": d.get("vote_count"),
+            "poster": (IMG + d["poster_path"]) if d.get("poster_path") else None,
+            "backdrop": (BACKDROP + d["backdrop_path"]) if d.get("backdrop_path") else None,
+            "trailer": {"key": vids[0]["key"], "name": vids[0].get("name")} if vids else None,
+            "cast": cast,
+            "providers": _providers(wp, region),
+        }
+
+    return cached("detail:v1:%s:%d:%s" % (kind, tid, region), TTL_DETAIL, load)
+
+
+def trending():
+    def load():
+        out = []
+        for x in tmdb_get("/trending/all/week").get("results") or []:
+            if x.get("media_type") in ("movie", "tv") and x.get("poster_path"):
+                out.append({
+                    "id": x["id"], "kind": x["media_type"],
+                    "title": x.get("title") or x.get("name"),
+                    "poster": IMG + x["poster_path"],
+                })
+        return out[:20]
+    return cached("trending:v1", 6 * 3600, load)
