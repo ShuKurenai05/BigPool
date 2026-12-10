@@ -1,0 +1,19 @@
+[
+    {"q": "movie where a government official is catching a person who takes on many identities and forges cheques", "expect": ["catch me if you can"]},
+    {"q": "mohanlal movie where he gets alzheimer's", "expect": ["thanmathra", "thanmaathra", "thanmatra"]},
+    {"q": "dakota johnson erotic romance", "expect": ["fifty shades"]},
+    {"q": "weatherman relives the same day over and over in a small town", "expect": ["groundhog day"]},
+    {"q": "thieves steal secrets by entering people's dreams", "expect": ["inception"]},
+    {"q": "giant shark attacks swimmers at a beach resort town", "expect": ["jaws"]},
+    {"q": "poor korean family cons their way into working for a rich family", "expect": ["parasite"]},
+    {"q": "boy who sees dead people and a child psychologist", "expect": ["sixth sense"]},
+    {"q": "man with short term memory loss uses tattoos and polaroids to find his wife's killer", "expect": ["memento"]},
+    {"q": "scientists clone dinosaurs for an island theme park", "expect": ["jurassic park"]},
+    {"q": "toys come alive when their owner leaves the room", "expect": ["toy story"]},
+    {"q": "clownfish father crosses the ocean to find his lost son", "expect": ["finding nemo"]},
+    {"q": "lion cub prince exiled after his father's death", "expect": ["the lion king"]},
+    {"q": "villagers play a cricket match against the british to avoid paying tax", "expect": ["lagaan"]},
+    {"q": "three engineering college friends and a rebel named rancho", "expect": ["3 idiots"]},
+    {"q": "malayalam film cable operator hides a crime to protect his family", "expect": ["drishyam"]},
+    {"q": "four brothers in a kerala fishing village", "expect": ["kumbalangi nights"]}
+  ]
