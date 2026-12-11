@@ -44,8 +44,60 @@ def api_meta(kind: str = "movie"):
 
 
 @app.get("/api/search")
+def api_search(
+    request: Request,
+    kind: str = Query("movie", pattern="^(movie|tv)$"),
+    genres: str = "",
+    year_from: Optional[int] = Query(None, ge=1870, le=2100),
+    year_to: Optional[int] = Query(None, ge=1870, le=2100),
+    languages: str = "",
+    countries: str = "",
+    min_rating: Optional[float] = Query(None, ge=0, le=10),
+    min_votes: Optional[int] = Query(None, ge=0),
+    cast: str = "",
+    keywords: str = "",
+    sort: str = "popularity.desc",
+    page: int = Query(1, ge=1, le=500),
+):
+    _limit(request, "search", 60, 1500)
+    f = {
+        "kind": kind,
+        "genres": _split(genres),
+        "year_from": year_from,
+        "year_to": year_to,
+        "languages": _split(languages),
+        "countries": _split(countries),
+        "min_rating": min_rating,
+        "min_votes": min_votes,
+        "cast": _split(cast),
+        "keywords": _split(keywords),
+        "sort": sort,
+        "page": page,
+    }
+    t0 = time.time()
+    try:
+        out = discover(f)
+    except TMDBError as e:
+        raise HTTPException(status_code=502, detail=str(e))
+    except Exception as e:
+        return JSONResponse(
+            status_code=500,
+            content={"error": type(e).__name__, "detail": str(e)[:200]},
+        )
+    return {
+        "meta": {
+            "kind": out["kind"],
+            "page": out["page"],
+            "total_pages": out["total_pages"],
+            "total_results": out["total_results"],
+            "sort": sort,
+            "ms": int((time.time() - t0) * 1000),
+        },
+        "notes": out["notes"],
+        "results": out["results"],
+        "cache_error": db.last_error,
+    }
 
-@app.get("/api/find")
 @app.get("/api/find")
 def api_find(
     request: Request,
