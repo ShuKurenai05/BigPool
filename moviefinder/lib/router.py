@@ -237,6 +237,28 @@ def _exact_title_hits(q):
         return None
     return exact + [r for r in results if r not in exact]
 
+_FILLER = {"new", "newest", "latest", "recent", "movie", "movies", "film", "films", "show",
+           "shows", "series", "best", "top", "good", "popular"}
+
+
+def _tidy(plan):
+    """Drop 'themes' that only repeat a filter, so attribute searches stay exact and paged."""
+    f = plan["filters"]
+    known = set()
+    for key in ("genres", "languages", "countries", "cast"):
+        for v in f.get(key) or []:
+            known.update(tmdb._WORD.findall(tmdb.norm(v)))
+    keep = []
+    for t in plan["themes"]:
+        words = tmdb._WORD.findall(tmdb.norm(t))
+        if words and all(w in _FILLER or w in known for w in words):
+            continue
+        keep.append(t)
+    plan["themes"] = keep
+    if _hard(f) and not keep:
+        plan["candidates"] = []   # an attribute search has no title to recall
+    return plan
+
 def ask(q):
     t0 = time.time()
     q = " ".join(q.split())[:300]
@@ -248,6 +270,7 @@ def ask(q):
         return _pack(plan, "title", hits, notes, t0)
     try:
         plan = interpret(q)
+        plan = _tidy(dict(plan, themes=list(plan["themes"]), candidates=list(plan["candidates"])))
     except llm.LLMError as e:
         words = [w for w in tmdb._WORD.findall(tmdb.norm(q)) if len(w) > 3 and w not in tmdb._STOP][:8]
         long_q = len(q.split()) >= 4 and bool(words)
